@@ -39,3 +39,29 @@ def metric(pred, true):
     mspe = MSPE(pred, true)
 
     return mae, mse, rmse, mape, mspe
+
+
+def sla_metric(pred, true, alpha=2.0):
+    """Cloud provisioning SLA evaluation metrics.
+
+    Args:
+        pred: numpy array of predicted workload
+        true: numpy array of ground-truth workload
+        alpha: asymmetric penalty multiplier for under-prediction
+
+    Returns:
+        svr: SLA Violation Rate (%) -- percentage of timesteps with pred < true
+        mup: Conditional Mean Under-Prediction -- mean(true - pred | pred < true)
+        opr: Mean Over-Provisioning Ratio -- mean(max(0, pred - true))
+        shortfall: Unconditional Mean Shortfall -- mean(max(0, true - pred))
+        sla_cost: Asymmetric SLA squared cost using penalty weight alpha
+    """
+    diff = pred - true
+    under_mask = diff < 0
+    svr = float(np.mean(under_mask) * 100.0)
+    shortfall = float(np.mean(np.maximum(0.0, -diff)))
+    mup = float(np.mean(-diff[under_mask])) if np.any(under_mask) else 0.0
+    opr = float(np.mean(np.maximum(0.0, diff)))
+    weight = np.where(under_mask, alpha, 1.0)
+    sla_cost = float(np.mean(weight * (diff ** 2)))
+    return svr, mup, opr, shortfall, sla_cost

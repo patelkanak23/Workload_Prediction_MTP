@@ -2,7 +2,7 @@ from data_provider.data_factory import data_provider
 from exp.exp_basic import Exp_Basic
 from utils.tools import EarlyStopping, adjust_learning_rate, visual
 from ptflops import get_model_complexity_info
-from utils.metrics import metric
+from utils.metrics import metric, sla_metric
 from torchinfo import summary
 import torch
 import torch.nn as nn
@@ -18,6 +18,25 @@ warnings.filterwarnings('ignore')
 def save_weights(weights, folder_path, block_idx, layer_idx):
     # 保存权重为 numpy 数组
     np.save(os.path.join(folder_path, f'block_{block_idx}_linear_layer_{layer_idx}_weights.npy'), weights)
+
+
+class SLAAwareLoss(nn.Module):
+    """Phase 3: Asymmetric squared loss for cloud workload provisioning.
+
+    Penalizes under-prediction (pred < true, which causes SLA violations)
+    alpha times more heavily than over-prediction (pred >= true).
+    """
+    def __init__(self, alpha=2.0):
+        super().__init__()
+        self.alpha = alpha
+
+    def forward(self, pred, true):
+        error = pred - true
+        under = (error < 0).float()
+        weight = 1.0 + (self.alpha - 1.0) * under
+        return (weight * (error ** 2)).mean()
+
+
 class Exp_Long_Term_Forecast(Exp_Basic):
     def __init__(self, args):
         super(Exp_Long_Term_Forecast, self).__init__(args)
@@ -38,8 +57,13 @@ class Exp_Long_Term_Forecast(Exp_Basic):
         return model_optim
 
     def _select_criterion(self):
-        criterion = nn.MSELoss()
-        return criterion
+        loss_name = getattr(self.args, 'loss', 'MSE').upper()
+        if loss_name == 'SLA':
+            alpha = getattr(self.args, 'sla_alpha', 2.0)
+            print(f'Using SLAAwareLoss (alpha={alpha})')
+            return SLAAwareLoss(alpha=alpha)
+        print('Using MSELoss')
+        return nn.MSELoss()
 
     def vali(self, vali_data, vali_loader, criterion):
         total_loss = []
@@ -263,15 +287,23 @@ class Exp_Long_Term_Forecast(Exp_Basic):
             os.makedirs(folder_path)
 
         mae, mse, rmse, mape, mspe = metric(preds, trues)
+        sla_alpha = getattr(self.args, 'sla_alpha', 2.0)
+        svr, mup, opr, shortfall, sla_cost = sla_metric(preds, trues, alpha=sla_alpha)
         print(f'mse:{mse}, mae:{mae}, rmse:{rmse}, mape: {mape}, ms/sample:{ms}, MACs: {macs}, Parameters: {params}')
+        print(f'SLA metrics -> SVR:{svr:.2f}%, MUP:{mup:.4f}, OPR:{opr:.4f}, Shortfall:{shortfall:.4f}, SLACost(a={sla_alpha}):{sla_cost:.4f}')
 
-        result_text = f'{setting}\nmse:{mse}, mae:{mae}, rmse:{rmse}, mape:{mape}, ms/sample:{ms}, MACs:{macs}, Parameters:{params}\n\n'
+        result_text = (
+            f'{setting}\n'
+            f'mse:{mse}, mae:{mae}, rmse:{rmse}, mape:{mape}, ms/sample:{ms}, MACs:{macs}, Parameters:{params}\n'
+            f'svr:{svr:.2f}%, mup:{mup:.4f}, opr:{opr:.4f}, shortfall:{shortfall:.4f}, sla_cost:{sla_cost:.4f}\n\n'
+        )
 
         with open("result_long_term_forecast.txt", 'a') as f:
             f.write(result_text)
 
 
         np.save(folder_path + 'metrics.npy', np.array([mae, mse, rmse, mape, mspe, ms]))
+        np.save(folder_path + 'sla_metrics.npy', np.array([svr, mup, opr, shortfall, sla_cost, sla_alpha]))
         np.save(folder_path + 'pred.npy', preds)
         np.save(folder_path + 'true.npy', trues)
 
