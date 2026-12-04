@@ -1,6 +1,6 @@
 import os
 import torch
-from models import MSCNet
+from models import MSCNet, DLinear, PatchTST, iTransformer
 
 # Ablation variants
 from models import MSCNet_conv, MSCNet_patch, MSCNet_trend
@@ -11,6 +11,9 @@ class Exp_Basic(object):
         self.args = args
         self.model_dict = {
             'MSCNet': MSCNet,
+            'DLinear': DLinear,
+            'PatchTST': PatchTST,
+            'iTransformer': iTransformer,
             'MSCNet_conv': MSCNet_conv,
             'MSCNet_patch': MSCNet_patch,
             'MSCNet_trend': MSCNet_trend,
